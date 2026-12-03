@@ -309,13 +309,18 @@ with right:
     if st.session_state.datasets:
         for i, dataset in enumerate(st.session_state.datasets):
             st.markdown(f'**{dataset["name"]}**')
-            editor_key = f"editor_{i}"
+            # Change the widget key after applying edits so the table refreshes
+            # from the updated dataset rather than retaining stale editor state.
+            revision_key = f"editor_revision_{i}"
+            editor_revision = st.session_state.get(revision_key, 0)
+            editor_key = f"editor_{i}_{editor_revision}"
             source_df = pd.DataFrame(
                 [{"x": p["x"], "y": p["y"]} for p in dataset["points"]],
                 columns=["x", "y"]
             )
             # Keep edits inside a form so the app does not rerun after every cell
             # interaction. The user applies the changes with the button below.
+            st.caption("Edit cells, add rows, or delete rows, then press Update points on graph.")
             with st.form(f"edit_form_{i}"):
                 edited = st.data_editor(
                     source_df,
@@ -325,8 +330,7 @@ with right:
                     column_config={
                         "x": st.column_config.NumberColumn(st.session_state.x_label, format="%.6g"),
                         "y": st.column_config.NumberColumn(st.session_state.y_label, format="%.6g")
-                    },
-                    help="Edit cells, add rows, or delete rows. Press Update points to apply your changes to the graph."
+                    }
                 )
                 apply_edits = st.form_submit_button("Update points on graph", use_container_width=True)
 
@@ -354,7 +358,7 @@ with right:
                     new_points.append({"x": xv, "y": yv, "px": px, "py": py})
 
                 dataset["points"] = new_points
-                st.success("Your table changes have been applied to the graph.")
+                st.session_state[revision_key] = editor_revision + 1
                 st.rerun()
 
     else:
