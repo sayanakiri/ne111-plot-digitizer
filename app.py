@@ -99,6 +99,36 @@ def coordinate_from_pixel(px, py, cal, x_scale, y_scale):
         y = y0 + coefficients[1] * (yv - y0)
     return float(x), float(y)
 
+def pixel_from_coordinate(x, y, cal, x_scale, y_scale):
+    """Map graph coordinates back to their image pixel positions."""
+    ox, oy = cal["origin"]
+    xx, xy = cal["x_ref"]
+    yx, yy = cal["y_ref"]
+    x0, y0 = cal["origin_values"]
+    xv, yv = cal["x_ref_value"], cal["y_ref_value"]
+
+    if x_scale == "Logarithmic":
+        if min(x, x0, xv) <= 0:
+            raise ValueError("Logarithmic x-axis values must be positive.")
+        cx = (math.log10(x) - math.log10(x0)) / (math.log10(xv) - math.log10(x0))
+    else:
+        if xv == x0:
+            raise ValueError("The x reference value must differ from the origin x value.")
+        cx = (x - x0) / (xv - x0)
+
+    if y_scale == "Logarithmic":
+        if min(y, y0, yv) <= 0:
+            raise ValueError("Logarithmic y-axis values must be positive.")
+        cy = (math.log10(y) - math.log10(y0)) / (math.log10(yv) - math.log10(y0))
+    else:
+        if yv == y0:
+            raise ValueError("The y reference value must differ from the origin y value.")
+        cy = (y - y0) / (yv - y0)
+
+    px = ox + cx * (xx - ox) + cy * (yx - ox)
+    py = oy + cx * (xy - oy) + cy * (yy - oy)
+    return int(round(px)), int(round(py))
+
 def csv_bytes():
     """Create the required two-header-row, side-by-side dataset CSV layout."""
     datasets = st.session_state.datasets
@@ -279,29 +309,54 @@ with right:
     if st.session_state.datasets:
         for i, dataset in enumerate(st.session_state.datasets):
             st.markdown(f'**{dataset["name"]}**')
-            if dataset["points"]:
+            editor_key = f"editor_{i}"
+            source_df = pd.DataFrame(
+                [{"x": p["x"], "y": p["y"]} for p in dataset["points"]],
+                columns=["x", "y"]
+            )
+            # Keep edits inside a form so the app does not rerun after every cell
+            # interaction. The user applies the changes with the button below.
+            with st.form(f"edit_form_{i}"):
                 edited = st.data_editor(
-                    pd.DataFrame([{"x": p["x"], "y": p["y"]} for p in dataset["points"]]),
+                    source_df,
                     num_rows="dynamic",
                     use_container_width=True,
-                    key=f"editor_{i}_{len(dataset['points'])}",
+                    key=editor_key,
                     column_config={
                         "x": st.column_config.NumberColumn(st.session_state.x_label, format="%.6g"),
                         "y": st.column_config.NumberColumn(st.session_state.y_label, format="%.6g")
-                    }
+                    },
+                    help="Edit cells, add rows, or delete rows. Press Update points to apply your changes to the graph."
                 )
-                # Keep edited coordinates and retain the original pixel positions where possible.
-                old_points = dataset["points"]
+                apply_edits = st.form_submit_button("Update points on graph", use_container_width=True)
+
+            if apply_edits:
                 new_points = []
+                cal = st.session_state.calibration
+                calibrated = all(k in cal for k in [
+                    "origin", "x_ref", "y_ref", "origin_values",
+                    "x_ref_value", "y_ref_value"
+                ])
                 for j, row in edited.iterrows():
-                    if j < len(old_points):
-                        px, py = old_points[j]["px"], old_points[j]["py"]
-                    else:
-                        px, py = None, None
-                    new_points.append({"x": float(row["x"]), "y": float(row["y"]), "px": px, "py": py})
+                    try:
+                        xv, yv = float(row["x"]), float(row["y"])
+                    except (TypeError, ValueError):
+                        continue
+                    try:
+                        if calibrated:
+                            px, py = pixel_from_coordinate(xv, yv, cal, x_scale, y_scale)
+                        elif j < len(dataset["points"]):
+                            px, py = dataset["points"][j]["px"], dataset["points"][j]["py"]
+                        else:
+                            px, py = None, None
+                    except (ValueError, ZeroDivisionError):
+                        px, py = (dataset["points"][j]["px"], dataset["points"][j]["py"]) if j < len(dataset["points"]) else (None, None)
+                    new_points.append({"x": xv, "y": yv, "px": px, "py": py})
+
                 dataset["points"] = new_points
-            else:
-                st.caption("No points yet.")
+                st.success("Your table changes have been applied to the graph.")
+                st.rerun()
+
     else:
         st.caption("Your clicked coordinates will appear here.")
 
